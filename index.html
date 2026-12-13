@@ -161,6 +161,10 @@ textarea{resize:vertical}
 .order li.now{outline:2px solid var(--ras);font-weight:700}
 .order li.me{background:var(--soft)}
 .order li small{margin-inline-start:auto;color:var(--mut)}
+.exl button{min-height:40px;background:var(--bg);border:1.5px solid var(--line);color:var(--ink);font-size:15px}
+.exl button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink);text-decoration:line-through}
+.order .ctl{display:flex;gap:4px;margin-inline-start:6px}
+.order .ctl button{min-height:36px;min-width:36px;padding:0 8px;font-size:14px;background:var(--card)}
 </style>
 <section id="v-live" class="stack" hidden>
  <div class="grid2">
@@ -191,6 +195,9 @@ textarea{resize:vertical}
    <div><div class="wheelBox"><div class="ptr"></div><svg id="wheel" viewBox="0 0 200 200" role="img" aria-label="عجلة ترتيب المتحدثات"></svg></div><div id="winner" aria-live="polite"></div></div>
    <div>
     <div class="row"><button class="pri" id="spin" type="button" style="min-width:150px;font-size:18px">لفّي العجلة</button><button id="shuffle" type="button">رتّبي الكل</button><button id="resetRound" type="button">إعادة الترتيب</button></div>
+    <h3 style="margin-top:20px">معتذرة هذا الأسبوع</h3>
+    <p class="mut" style="margin:0 0 8px">اضغطي على اسم اللي ما بتشارك هالأسبوع. ما تطلع في العجلة ولا الترتيب، وترجع تلقائياً الأسبوع الجاي.</p>
+    <div class="row exl" id="exList"></div>
     <ol class="order" id="order"></ol>
    </div>
   </div>
@@ -463,7 +470,7 @@ const MOCK=(()=>{
  const taken=c=>db.admin===c||db.people.some(p=>p.code===c);
  const fmtOk=c=>{if(!/^\d{4,6}$/.test(c||''))E('BAD_FORMAT')};
  const gen=()=>{let c;do c=String(1000+Math.floor(Math.random()*9000));while(taken(c));return c};
- const W=k=>db.weeks[k]||(db.weeks[k]={q:null,lang:null,order:[],done:[],names:[]});
+ const W=k=>db.weeks[k]||(db.weeks[k]={q:null,lang:null,order:[],done:[],names:[],excused:[]});
  const names=ids=>ids.map(id=>db.people.find(p=>p.id===id)?.name).filter(Boolean);
  const rh=(w,a,b)=>w+':'+a+':'+b;
  const sess=(role,pid)=>{const t=uid()+uid();db.sessions[t]={role,pid};sv();return{token:t,role}};
@@ -491,10 +498,11 @@ const MOCK=(()=>{
   admin_change_code:({p_token,p_code})=>{S(p_token,true);fmtOk(p_code);if(db.people.some(x=>x.code===p_code))E('CODE_TAKEN');db.admin=p_code;sv()},
   admin_set_question:({p_token,p_wk,p_q,p_lang})=>{S(p_token,true);if(p_wk<today())E('PAST_WEEK');const w=W(p_wk);w.q=p_q;w.lang=p_lang;sv()},
   admin_set_order:({p_token,p_ids,p_done})=>{S(p_token,true);const w=W(today());w.order=p_ids;w.done=p_done;w.names=names(p_ids);sv()},
+  admin_set_excused:({p_token,p_ids})=>{S(p_token,true);const w=W(today());w.excused=p_ids;w.order=w.order.filter(x=>!p_ids.includes(x)||w.done.includes(x));w.names=names(w.order);sv()},
   admin_add_person:({p_token,p_name})=>{S(p_token,true);const p={id:uid(),name:p_name.trim(),code:gen()};db.people.push(p);sv();return{id:p.id,code:p.code}},
   admin_reset_code:({p_token,p_id})=>{S(p_token,true);const p=db.people.find(x=>x.id===p_id);if(!p)E('NOT_FOUND');p.code=gen();for(const t in db.sessions)if(db.sessions[t].pid===p_id)delete db.sessions[t];sv();return p.code},
   admin_delete_person:({p_token,p_id})=>{S(p_token,true);const nm=db.people.find(p=>p.id===p_id)?.name;
-   for(const[k,w]of Object.entries(db.weeks))if(k>=today()){w.order=w.order.filter(x=>x!==p_id);w.done=w.done.filter(x=>x!==p_id);w.names=w.names.filter(x=>x!==nm)}
+   for(const[k,w]of Object.entries(db.weeks))if(k>=today()){w.order=w.order.filter(x=>x!==p_id);w.done=w.done.filter(x=>x!==p_id);w.excused=(w.excused||[]).filter(x=>x!==p_id);w.names=w.names.filter(x=>x!==nm)}
    db.people=db.people.filter(p=>p.id!==p_id);db.ratings=db.ratings.filter(r=>r.target!==p_id);sv()},
   admin_delete_week:({p_token,p_wk})=>{S(p_token,true);delete db.weeks[p_wk];sv()},
   admin_delete_comment:({p_token,p_id,p_field})=>{S(p_token,true);const r=db.ratings.find(r=>r.id===p_id);if(r)r[p_field]=null;sv()},
@@ -606,7 +614,7 @@ async function gen(){
 }
 
 /* ================= admin: live ================= */
-const O=()=>{const w=D.weeks[WK];return{ids:w?.order||[],done:w?.done||[]}};
+const O=()=>{const w=D.weeks[WK];return{ids:w?.order||[],done:w?.done||[],ex:w?.excused||[]}};
 const curId=()=>{const o=O();return o.ids.find(id=>!o.done.includes(id))};
 const setOrder=(ids,done,ok)=>act('admin_set_order',{p_ids:ids,p_done:done},ok);
 function orderHTML(me){const o=O(),c=curId();return o.ids.map(id=>{const p=byId(id);if(!p)return'';const d=o.done.includes(id);return`<li class="${d?'done':id===c?'now':''} ${id===me?'me':''}">${esc(p.name)}${id===me?' (أنتِ)':''}<small>${d?'تحدثت':id===c?'الآن':''}</small></li>`}).join('')}
@@ -615,9 +623,12 @@ function renderLive(){
  const o=O(),c=curId();
  $('#spName').textContent=byId(c)?.name||(o.ids.length?'انتهت جميع المتحدثات':'لم يُرتّب بعد');
  $('#spPos').textContent=c?`(${o.done.length+1} من ${o.ids.length})`:'';
- $('#next').disabled=!c;$('#order').innerHTML=orderHTML(null);
+ $('#next').disabled=!c;$('#order').innerHTML=adminOrderHTML();
+ $('#exList').innerHTML=D.people.length?D.people.map(p=>`<button type="button" data-ex="${esc(p.id)}" aria-pressed="${o.ex.includes(p.id)}">${esc(p.name)}</button>`).join(''):'<span class="mut">لا توجد مشاركات بعد</span>';
  $('#spin').disabled=!eligible().length;if(!spinning)drawWheel();
 }
+function adminOrderHTML(){const o=O(),c=curId(),n=o.ids.length;return o.ids.map((id,i)=>{const p=byId(id);if(!p)return'';const d=o.done.includes(id);
+ return`<li class="${d?'done':id===c?'now':''}">${esc(p.name)}<small>${d?'تحدثت':id===c?'الآن':''}</small>${d?'':`<span class="ctl"><button type="button" data-mv="${i}|-1" aria-label="قدّمي ${esc(p.name)}" ${i===0?'disabled':''}>▲</button><button type="button" data-mv="${i}|1" aria-label="أخّري ${esc(p.name)}" ${i===n-1?'disabled':''}>▼</button><button type="button" data-rm="${esc(id)}" aria-label="أزيلي ${esc(p.name)} من الترتيب">✕</button></span>`}</li>`}).join('')}
 async function next(){const o=O(),c=curId();if(!c)return;$('#next').disabled=true;
  if(await setOrder(o.ids,[...o.done,c])){setT(total);const n=byId(curId())?.name;toast(n?'التالية: '+n:'انتهت جميع المتحدثات، أحسنتن')}}
 
@@ -643,7 +654,7 @@ function go(){
 
 /* wheel */
 let spinning=false;
-const eligible=()=>D.people.filter(p=>!O().ids.includes(p.id));
+const eligible=()=>{const o=O();return D.people.filter(p=>!o.ids.includes(p.id)&&!o.ex.includes(p.id))};
 function drawWheel(){
  const e=eligible(),n=e.length,w=$('#wheel'),R=96;
  if(!n){w.innerHTML=`<circle cx="100" cy="100" r="96" fill="var(--soft)"/><text x="100" y="100" text-anchor="middle" dominant-baseline="middle" fill="var(--rasT)" font-size="15" font-weight="700">${D.people.length?'اكتمل الترتيب':'أضيفي أسماء'}</text>`;return}
@@ -712,7 +723,7 @@ function renderQ(){
  $('#hello').textContent='أهلاً '+(D.me?.name||'');
  qCard('pq',w?.q,l,true);
  if(!w?.q)$('#pqText').textContent=l==='en'?'This week\'s question hasn\'t been posted yet.':'لم تنشر المشرفة سؤال هذا الأسبوع بعد.';
- $('#myPos').innerHTML=i<0?'<span class="mut">لم يُحدد ترتيبك بعد.</span>':o.done.includes(me)?'<b>✓</b><span>تحدثتِ هذا الأسبوع، أحسنتِ.</span>':c===me?`<b>${i+1}</b><span>دورك الآن، بالتوفيق.</span>`:`<b>${i+1}</b><span>ترتيبك من ${o.ids.length} هذا الأسبوع${c?' · المتحدثة الآن: '+esc(byId(c)?.name):''}</span>`;
+ $('#myPos').innerHTML=o.ex.includes(me)?'<span>معتذرة هذا الأسبوع، نشوفك الأسبوع الجاي</span>':i<0?'<span class="mut">لم يُحدد ترتيبك بعد.</span>':o.done.includes(me)?'<b>✓</b><span>تحدثتِ هذا الأسبوع، أحسنتِ.</span>':c===me?`<b>${i+1}</b><span>دورك الآن، بالتوفيق.</span>`:`<b>${i+1}</b><span>ترتيبك من ${o.ids.length} هذا الأسبوع${c?' · المتحدثة الآن: '+esc(byId(c)?.name):''}</span>`;
  $('#pOrder').innerHTML=orderHTML(me);$('#pOrderEmpty').hidden=o.ids.length>0;
 }
 const PL={ar:{h:'اكتبي رؤوس الأقلام باللغة العربية، كلمات مفتاحية فقط وليس نصاً كاملاً.',f:[['intro','المقدمة','كيف ستبدئين؟ سؤال، قصة قصيرة، أو معلومة مدهشة'],['p1','النقطة الأولى','الفكرة والدليل'],['p2','النقطة الثانية','الفكرة والدليل'],['p3','النقطة الثالثة','الفكرة والدليل'],['end','الخاتمة','خلاصة في جملة ورسالة للحاضرات']],src:'المصادر'},
@@ -764,8 +775,13 @@ $('#useCustom').onclick=async()=>{const v=$('#customQ').value.trim();if(!v){toas
 $('#pre').onclick=e=>{const b=e.target.closest('button');if(b)setT(+b.dataset.m*60)};
 $('#tMinus').onclick=()=>setT(total-30);$('#tPlus').onclick=()=>setT(total+30);$('#tReset').onclick=()=>setT(total);$('#tGo').onclick=go;
 $('#next').onclick=next;$('#spin').onclick=spin;
-$('#shuffle').onclick=async()=>{if(await setOrder(shuffle(D.people.map(p=>p.id)),[]))$('#winner').textContent=D.people.length?'تم ترتيب الجميع':''};
+$('#shuffle').onclick=async()=>{const o=O();if(await setOrder(shuffle(D.people.filter(p=>!o.ex.includes(p.id)).map(p=>p.id)),[]))$('#winner').textContent=D.people.length?'تم ترتيب الجميع':''};
 $('#resetRound').onclick=async()=>{const o=O();if(await setOrder([],[])){$('#winner').textContent='';toast('أُعيد الترتيب',()=>setOrder(o.ids,o.done))}};
+$('#exList').onclick=e=>{const b=e.target.closest('button[data-ex]');if(!b)return;const id=b.dataset.ex,o=O(),on=!o.ex.includes(id);
+ act('admin_set_excused',{p_ids:on?[...o.ex,id]:o.ex.filter(x=>x!==id)},on?byId(id).name+' معتذرة هذا الأسبوع':byId(id).name+' رجعت للمشاركة')};
+$('#order').onclick=e=>{const b=e.target.closest('button');if(!b||b.disabled)return;const o=O(),ids=[...o.ids];
+ if(b.dataset.mv){const[i,d]=b.dataset.mv.split('|').map(Number),j=i+d;if(j<0||j>=ids.length||o.done.includes(ids[j]))return;[ids[i],ids[j]]=[ids[j],ids[i]];setOrder(ids,o.done)}
+ if(b.dataset.rm){const nm=byId(b.dataset.rm)?.name;setOrder(ids.filter(x=>x!==b.dataset.rm),o.done,'أُزيلت '+nm+' من الترتيب، وترجع للعجلة')}};
 $('#present').onclick=()=>{const on=document.body.classList.toggle('show');$('#present').textContent=on?'إنهاء وضع العرض':'وضع العرض';if(on){location.hash='#live';scrollTo(0,0)}};
 $('#addForm').onsubmit=async e=>{e.preventDefault();const v=$('#addName').value.trim().slice(0,40);if(!v)return;const r=await act('admin_add_person',{p_name:v});if(r){$('#addName').value='';showCodes([{name:v,code:r.code}])}};
 $('#people').onclick=e=>{const b=e.target.closest('button');if(!b)return;
